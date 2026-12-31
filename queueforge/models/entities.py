@@ -31,6 +31,13 @@ class Job(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class Dependency(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    job_id: UUID
+    depends_on: UUID
+
+
 class Workflow(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -38,6 +45,7 @@ class Workflow(BaseModel):
     name: str
     description: str | None = None
     job_ids: tuple[UUID, ...] = ()
+    dependencies: tuple[Dependency, ...] = ()
     priority: int = 5
     status: ExecutionStatus = ExecutionStatus.PENDING
     created_at: datetime = Field(default_factory=utc_now)

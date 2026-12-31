@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_name: str = "QueueForge API"
     api_prefix: str = "/api/v1"
+    database_url: str | None = None
     log_level: str = "INFO"
 
     model_config = SettingsConfigDict(

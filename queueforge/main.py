@@ -1,6 +1,9 @@
 """FastAPI application factory and ASGI entry point."""
 
 import logging
+from contextlib import asynccontextmanager
+
+from sqlalchemy import create_engine
 
 from fastapi import FastAPI
 
@@ -16,16 +19,29 @@ def create_app() -> FastAPI:
         level=getattr(logging, settings.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    engine = create_engine(settings.database_url, pool_pre_ping=True) if settings.database_url else None
+
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            if engine is not None:
+                engine.dispose()
+
     app = FastAPI(
+        lifespan=lifespan,
         title=settings.app_name,
         version="0.1.0",
-        description="Phase 1 API for defining and tracking jobs and workflows. Execution is not implemented.",
+        description="Phase 2 API for defining and tracking jobs and workflows. Execution is not implemented.",
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
     )
-    app.state.job_repository = InMemoryJobRepository()
-    app.state.workflow_repository = InMemoryWorkflowRepository()
+    app.state.engine = engine
+    if engine is None:
+        app.state.job_repository = InMemoryJobRepository()
+        app.state.workflow_repository = InMemoryWorkflowRepository()
     app.include_router(health_router)
     app.include_router(router, prefix=settings.api_prefix)
     install_error_handlers(app)

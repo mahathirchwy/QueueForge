@@ -1,1 +1,1 @@
-"""QueueForge Phase 1 backend."""
+"""QueueForge Phase 2 backend."""

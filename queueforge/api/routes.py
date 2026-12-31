@@ -11,19 +11,35 @@ from queueforge.repositories.base import JobRepository, WorkflowRepository
 from queueforge.schemas.jobs import JobCreate, JobRead
 from queueforge.schemas.workflows import WorkflowCreate, WorkflowRead
 from queueforge.services.jobs import cancel_job, create_job, get_job
-from queueforge.services.workflows import create_workflow, get_workflow
+from queueforge.services.workflows import create_workflow, get_workflow, workflow_schedule
+from queueforge.repositories.sql import SQLJobRepository, SQLWorkflowRepository
 
 logger = logging.getLogger("queueforge.api")
 router = APIRouter()
 health_router = APIRouter()
 
 
-def job_repository(request: Request) -> JobRepository:
-    return request.app.state.job_repository
+def repositories(request: Request):
+    state = request.app.state
+    if state.engine is None:
+        yield state.job_repository, state.workflow_repository
+    else:
+        with state.engine.begin() as connection:
+            yield SQLJobRepository(connection), SQLWorkflowRepository(connection)
 
 
-def workflow_repository(request: Request) -> WorkflowRepository:
-    return request.app.state.workflow_repository
+# FastAPI caches this dependency per request and commits before sending the response.
+Repositories = Annotated[
+    tuple[JobRepository, WorkflowRepository], Depends(repositories, scope="function")
+]
+
+
+def job_repository(pair: Repositories) -> JobRepository:
+    return pair[0]
+
+
+def workflow_repository(pair: Repositories) -> WorkflowRepository:
+    return pair[1]
 
 
 Jobs = Annotated[JobRepository, Depends(job_repository)]
@@ -74,3 +90,15 @@ def list_workflows(repository: Workflows) -> list[Workflow]:
 @router.get("/workflows/{workflow_id}", response_model=WorkflowRead, tags=["workflows"])
 def read_workflow(workflow_id: UUID, repository: Workflows) -> Workflow:
     return get_workflow(workflow_id, repository)
+
+
+@router.get("/workflows/{workflow_id}/execution-order", tags=["workflows"])
+def execution_order(workflow_id: UUID, repository: Workflows, jobs: Jobs) -> list[UUID]:
+    order, _ = workflow_schedule(get_workflow(workflow_id, repository), jobs)
+    return order
+
+
+@router.get("/workflows/{workflow_id}/runnable-jobs", response_model=list[JobRead], tags=["workflows"])
+def runnable_jobs(workflow_id: UUID, repository: Workflows, jobs: Jobs) -> list[Job]:
+    _, runnable = workflow_schedule(get_workflow(workflow_id, repository), jobs)
+    return runnable
