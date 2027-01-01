@@ -20,6 +20,19 @@ def common_columns():
 jobs = sa.Table(
     "jobs", metadata, *common_columns(),
     sa.Column("payload", sa.JSON, nullable=False),
+    sa.Column("requested_at", sa.DateTime(timezone=True)),
+    sa.Column("dispatch_position", sa.Integer),
+    sa.Column("attempts", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("started_at", sa.DateTime(timezone=True)),
+    sa.Column("finished_at", sa.DateTime(timezone=True)),
+    sa.Column("retry_at", sa.DateTime(timezone=True)),
+    sa.Column("lease_until", sa.DateTime(timezone=True)),
+    sa.Column("deadline", sa.DateTime(timezone=True)),
+    sa.Column("token", sa.Uuid),
+    sa.Column("worker_id", sa.String(32)),
+    sa.Column("result", sa.JSON),
+    sa.Column("error", sa.Text),
+    sa.Index("ix_execution", "status", "requested_at"),
     sa.Index("ix_jobs_created", "created_at", "id"),
 )
 workflows = sa.Table(

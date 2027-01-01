@@ -25,8 +25,13 @@ class SQLJobRepository:
         return [Job(**row) for row in self.connection.execute(query).mappings()]
 
     def save(self, job: Job) -> Job:
-        query = jobs.update().where(jobs.c.id == job.id).values(**job.model_dump(exclude={"id"}))
+        query = jobs.update().where(jobs.c.id == job.id)
+        if job.status == "Cancelled":
+            query = query.where(jobs.c.status.in_(["Pending", "Cancelled"]))
+        query = query.values(**job.model_dump(exclude={"id"}))
         if not self.connection.execute(query).rowcount:
+            if job.status == "Cancelled":
+                raise ValueError("Job is no longer pending")
             raise KeyError(job.id)
         return job
 
@@ -36,6 +41,15 @@ class SQLWorkflowRepository:
         self.connection = connection
 
     def create(self, workflow: Workflow) -> Workflow:
+        # Serialize graph changes with dispatch. A dispatched child has fixed prerequisites.
+        children = {edge.job_id for edge in workflow.dependencies}
+        if children:
+            rows = self.connection.execute(
+                select(jobs.c.requested_at).where(jobs.c.id.in_(children))
+                .order_by(jobs.c.id).with_for_update()
+            )
+            if any(row.requested_at is not None for row in rows):
+                raise ValueError("Cannot add prerequisites after dispatch")
         values = workflow.model_dump(exclude={"job_ids", "dependencies"})
         self.connection.execute(workflows.insert(), values)
         if workflow.job_ids:

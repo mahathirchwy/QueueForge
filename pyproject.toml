@@ -2,4 +2,4 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
-markers = ["postgres: requires a dedicated PostgreSQL test database"]
+markers = ["redis: requires a dedicated Redis instance", "postgres: requires a dedicated PostgreSQL test database"]

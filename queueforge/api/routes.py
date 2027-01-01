@@ -4,8 +4,12 @@ import logging
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select
 
+from queueforge.execution import dispatch, eligible, now
+from queueforge.models.tables import jobs as job_table
+from queueforge.queue import RedisQueue
 from queueforge.models.entities import Job, Workflow
 from queueforge.repositories.base import JobRepository, WorkflowRepository
 from queueforge.schemas.jobs import JobCreate, JobRead
@@ -102,3 +106,65 @@ def execution_order(workflow_id: UUID, repository: Workflows, jobs: Jobs) -> lis
 def runnable_jobs(workflow_id: UUID, repository: Workflows, jobs: Jobs) -> list[Job]:
     _, runnable = workflow_schedule(get_workflow(workflow_id, repository), jobs)
     return runnable
+
+
+def connection(repo: Jobs):
+    if not isinstance(repo, SQLJobRepository):
+        raise HTTPException(503, "Execution requires a database")
+    return repo.connection
+
+
+def broker(request: Request):
+    try:
+        from redis.exceptions import RedisError
+        queue = RedisQueue(request.app.state.settings)
+    except ImportError:
+        raise HTTPException(503, "Install redis-py")
+    try:
+        yield queue
+    except RedisError:
+        raise HTTPException(503, "Redis unavailable")
+    finally:
+        queue.client.close()
+
+
+@router.post("/jobs/{job_id}/dispatch", status_code=202, tags=["execution"])
+def dispatch_job(job_id: UUID, repository: Jobs, conn=Depends(connection)):
+    job = get_job(job_id, repository)
+    if job.status != "Pending":
+        raise ValueError("Only pending jobs can be dispatched")
+    return {"requested": dispatch(conn, [job_id])}
+
+
+@router.post("/workflows/{workflow_id}/dispatch", status_code=202, tags=["execution"])
+def dispatch_workflow(workflow_id: UUID, repository: Workflows, conn=Depends(connection)):
+    workflow = get_workflow(workflow_id, repository)
+    return {"requested": dispatch(conn, workflow.job_ids)}
+
+
+@router.get("/jobs/{job_id}/result", tags=["execution"])
+def job_result(job_id: UUID, repository: Jobs, conn=Depends(connection)):
+    get_job(job_id, repository)
+    fields = ("id", "status", "requested_at", "attempts", "started_at", "finished_at",
+              "retry_at", "worker_id", "result", "error")
+    return dict(conn.execute(select(*(job_table.c[field] for field in fields))
+                             .where(job_table.c.id == job_id)).mappings().one())
+
+
+@router.get("/workers", tags=["execution"])
+def workers(queue=Depends(broker)):
+    return list(queue.health())
+
+
+@router.get("/queue/stats", tags=["execution"])
+def statistics(conn=Depends(connection), queue=Depends(broker)):
+    counts = dict.fromkeys(("queued", "awaiting_publish", "pending", "running",
+                            "completed", "failed", "cancelled"), 0)
+    queued = queue.queued()
+    snapshot = select(job_table.c.id, job_table.c.status, eligible(now(conn)))
+    for key, state, runnable in conn.execute(snapshot):
+        bucket = state.lower()
+        if runnable:
+            bucket = "queued" if key in queued else "awaiting_publish"
+        counts[bucket] += 1
+    return counts

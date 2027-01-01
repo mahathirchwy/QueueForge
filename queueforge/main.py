@@ -33,12 +33,13 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
         title=settings.app_name,
         version="0.1.0",
-        description="Phase 2 API for defining and tracking jobs and workflows. Execution is not implemented.",
+        description="Distributed job and workflow execution.",
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
     )
     app.state.engine = engine
+    app.state.settings = settings
     if engine is None:
         app.state.job_repository = InMemoryJobRepository()
         app.state.workflow_repository = InMemoryWorkflowRepository()
